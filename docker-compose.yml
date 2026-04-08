@@ -1,0 +1,26 @@
+services:
+  backend:
+    build:
+      context: ./BE
+    container_name: fastapi_backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./BE/.env
+    networks:
+      - app-network
+
+  frontend:
+    build:
+      context: ./FE
+    container_name: react_frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge

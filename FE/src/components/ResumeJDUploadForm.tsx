@@ -10,6 +10,7 @@ const UploadForm: React.FC = () => {
   const navigate = useNavigate();
  
   const apiUrl = import.meta.env.VITE_API_URL;
+  console.log("API URL:", apiUrl);
  
   const uploadFile = async (endpoint: string, file: File) => {
     const formData = new FormData();

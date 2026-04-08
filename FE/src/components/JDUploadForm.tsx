@@ -13,9 +13,7 @@ const JDUploadForm: React.FC = () => {
   const uploadFile = async (endpoint: string, file: File) => {
     const formData = new FormData();
     formData.append('file', file);
-    // return axios.post(`http://localhost:8000/${endpoint}`, formData, {
-    //   headers: { 'Content-Type': 'multipart/form-data' },
-    // });
+    
     return axios.post(`${apiUrl}/${endpoint}`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
@@ -29,7 +27,6 @@ const JDUploadForm: React.FC = () => {
     setLoading(true);
     try {
       await uploadFile('jd/upload/analyze_jd', jdFile);
-      // const response = await axios.get('http://localhost:8000/process/process/analyze_jd/');
       const response = await axios.get(`${apiUrl}/process/process/analyze_jd/`);
       const resultData = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
       navigate('/jd-result', { state: { resultData } });
