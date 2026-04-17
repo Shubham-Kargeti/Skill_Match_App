@@ -10,7 +10,8 @@ from langchain.output_parsers import OutputFixingParser
 from langchain_core.output_parsers.pydantic import PydanticOutputParser
 from langchain_core.runnables.base import RunnableMap
 from langchain_core.prompts import PromptTemplate
-from langchain_groq import ChatGroq
+from langchain_openai import ChatOpenAI
+from app.utils.cache import generate_cache_key, get_cache, set_cache
 
 router = APIRouter()
 
@@ -50,7 +51,17 @@ async def process(suggester=Depends(get_question_suggester)):
     resume_text = extract_text(resume_info["bytes"], resume_info["filename"])
     jd_text = extract_text(jd_info["bytes"], jd_info["filename"]) 
 
-    llm = ChatGroq(model="openai/gpt-oss-20b")
+
+    # ✅ CACHE CHECK STARTS HERE
+    cache_key = generate_cache_key(jd_text, resume_text)
+
+    cached_response = get_cache(cache_key)
+    if cached_response:
+        print("Cache hit ✅")
+        return cached_response
+    # ✅ CACHE CHECK ENDS HERE
+
+    llm = ChatOpenAI(model="gpt-4o", temperature=0)
     pydantic_parser = PydanticOutputParser(pydantic_object=ResumeAnalysisResponse)
     fixing_parser = OutputFixingParser.from_llm(parser=pydantic_parser, llm=llm)
     prompt = ChatPromptTemplate.from_messages([
@@ -189,6 +200,8 @@ async def process(suggester=Depends(get_question_suggester)):
 
     print(json_merged)
 
+    set_cache(cache_key, json_merged)
+
     return json_merged
 
 
@@ -198,7 +211,7 @@ async def analyzejd():
     jd_info = jd_store['analyze_jd']
     jd_text = extract_text(jd_info["bytes"], jd_info["filename"])
 
-    llm = ChatGroq(model="openai/gpt-oss-20b")
+    llm = ChatOpenAI(model="gpt-4o", temperature=0)
 
     pydantic_parser = PydanticOutputParser(pydantic_object=JDAnalysisResponse)
     fixing_parser = OutputFixingParser.from_llm(parser=pydantic_parser, llm=llm)
