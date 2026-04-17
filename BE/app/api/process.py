@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request, Depends
 from app.utils.text_extract import extract_text,filter_spelling_errors,filter_grammar_errors
 from app.config import memory_store
-from app.schemas.schemas import ResumeAnalysisResponse,JDAnalysisResponse,ShrinkSummaryResponse
+from app.schemas.schemas import ResumeAnalysisResponse,JDAnalysisResponse,ShrinkSummaryResponse,SkillExtractionResponse
 import json
 import ast
 import asyncio
@@ -10,7 +10,8 @@ from langchain.output_parsers import OutputFixingParser
 from langchain_core.output_parsers.pydantic import PydanticOutputParser
 from langchain_core.runnables.base import RunnableMap
 from langchain_core.prompts import PromptTemplate
-from langchain_groq import ChatGroq
+from langchain_openai import ChatOpenAI
+from app.utils.embedding_matcher import semantic_match
 
 router = APIRouter()
 
@@ -49,8 +50,27 @@ async def process(suggester=Depends(get_question_suggester)):
 
     resume_text = extract_text(resume_info["bytes"], resume_info["filename"])
     jd_text = extract_text(jd_info["bytes"], jd_info["filename"]) 
+    resume_text = " ".join(resume_text.split())
+    jd_text = " ".join(jd_text.split())
 
-    llm = ChatGroq(model="openai/gpt-oss-20b")
+    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
+
+    # -------- SKILL EXTRACTION --------
+    resume_skills, jd_skills = await asyncio.gather(
+        extract_resume_skills(resume_text, llm),
+        extract_jd_skills(jd_text, llm)
+    )
+
+    # -------- CODE-LEVEL MATCHING --------
+    score, matched, missing, match_details = semantic_match(
+        resume_skills,
+        jd_skills
+    )
+
+    print("MATCHED:", matched)
+    print("MISSING:", missing)
+    print("SCORE:", score)
+
     pydantic_parser = PydanticOutputParser(pydantic_object=ResumeAnalysisResponse)
     fixing_parser = OutputFixingParser.from_llm(parser=pydantic_parser, llm=llm)
     prompt = ChatPromptTemplate.from_messages([
@@ -58,13 +78,39 @@ async def process(suggester=Depends(get_question_suggester)):
         ("user", """You will return JSON matching this schema:
         {format_instructions}
 
-        Then, analyze:
+        CRITICAL RULES (MUST FOLLOW):
+        - You MUST NOT infer skills
+        - You MUST ONLY use the provided skill lists
+        - Key_Matches MUST come ONLY from matched_skills
+        - Key_Gaps MUST come ONLY from missing_skills
+        - DO NOT contradict provided data
+        - DO NOT add extra skills
+        - DO NOT generate any score
+        - Score is already provided externally
+        - Only explain the score using matched and missing skills
+
         --- JOB DESCRIPTION ---
         {jd_text}
+
         --- RESUME ---
         {resume_text}
+
+        --- EXTRACTED RESUME SKILLS ---
+        {resume_skills}
+
+        --- EXTRACTED JD SKILLS ---
+        {jd_skills}
+
+        --- MATCHED SKILLS (FINAL) ---
+        {matched_skills}
+
+        --- MISSING SKILLS (FINAL) ---
+        {missing_skills}
+         
+        --- MATCH DETAILS ---
+        {match_details}
         """)
-         ])
+        ])
 
     format_instructions = fixing_parser.get_format_instructions()
 
@@ -72,8 +118,14 @@ async def process(suggester=Depends(get_question_suggester)):
 
     chain = (
         RunnableMap({
-            "jd_text": lambda x: x["jd_text"],
-            "resume_text": lambda x: x["resume_text"],
+                "jd_text": lambda x: x["jd_text"],
+                "resume_text": lambda x: x["resume_text"],
+                "resume_skills": lambda x: x["resume_skills"],
+                "jd_skills": lambda x: x["jd_skills"],
+                "matched_skills": lambda x: x["matched_skills"],
+                "missing_skills": lambda x: x["missing_skills"],
+                "match_details": lambda x: x["match_details"],
+                "score": lambda x: x["score"],
         })
         | prompt_with_instructions
         | llm
@@ -82,7 +134,13 @@ async def process(suggester=Depends(get_question_suggester)):
 
     resp_task = chain.ainvoke({
         "jd_text": jd_text,
-        "resume_text": resume_text
+        "resume_text": resume_text,
+        "resume_skills": resume_skills,
+        "jd_skills": jd_skills,
+        "matched_skills": matched,
+        "missing_skills": missing,
+        "match_details": match_details,
+        "score": score
     })
 
     pydantic_parser_shrink = PydanticOutputParser(pydantic_object=ShrinkSummaryResponse)
@@ -119,7 +177,8 @@ async def process(suggester=Depends(get_question_suggester)):
         | fixing_parser_shrink
     )
 
-    combined_text = f"{jd_text}" 
+    #combined_text = f"{jd_text}"
+    combined_text = f"{jd_text}\n\n{resume_text}"
     shrink_task = shrink_chain.ainvoke({
         "combined_text": combined_text
     })
@@ -168,6 +227,7 @@ async def process(suggester=Depends(get_question_suggester)):
 
     response = resp.model_dump()
     merged = {**response["Evaluation"], **response["Grammar_Check"]}
+    merged["JD_MatchScore"] = f"{score}/10"
 
     grammar = merged.get("Grammatical_Errors", [])
     spelling = merged.get("Spelling_Mistakes", [])
@@ -198,7 +258,7 @@ async def analyzejd():
     jd_info = jd_store['analyze_jd']
     jd_text = extract_text(jd_info["bytes"], jd_info["filename"])
 
-    llm = ChatGroq(model="openai/gpt-oss-20b")
+    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
 
     pydantic_parser = PydanticOutputParser(pydantic_object=JDAnalysisResponse)
     fixing_parser = OutputFixingParser.from_llm(parser=pydantic_parser, llm=llm)
@@ -238,3 +298,73 @@ async def analyzejd():
     print (result.dict())
 
     return result.dict()
+
+async def extract_resume_skills(resume_text: str, llm):
+    parser = PydanticOutputParser(pydantic_object=SkillExtractionResponse)
+    fixing_parser = OutputFixingParser.from_llm(parser=parser, llm=llm)
+
+    prompt = ChatPromptTemplate.from_messages([
+        ("system", "Extract technical skills from resume."),
+        ("user", """
+{format_instructions}
+
+STRICT RULES:
+- Only extract from resume
+- Only technical skills (tools/platforms/frameworks)
+- No soft skills
+- No inference
+- Lowercase
+- Max 3 words
+- No duplicates
+
+--- RESUME ---
+{resume_text}
+""")
+    ])
+
+    chain = (
+        {"resume_text": lambda x: x["resume_text"]}
+        | prompt.partial(format_instructions=fixing_parser.get_format_instructions())
+        | llm
+        | fixing_parser
+    )
+
+    result = await chain.ainvoke({"resume_text": resume_text})
+    print("RESUME SKILLS:", result.resume_skills)
+    return result.resume_skills
+
+
+
+async def extract_jd_skills(jd_text: str, llm):
+    parser = PydanticOutputParser(pydantic_object=SkillExtractionResponse)
+    fixing_parser = OutputFixingParser.from_llm(parser=parser, llm=llm)
+
+    prompt = ChatPromptTemplate.from_messages([
+        ("system", "Extract required technical skills from job description."),
+        ("user", """
+{format_instructions}
+
+STRICT RULES:
+- Only extract from JD
+- Only technical skills
+- No soft skills
+- No inference
+- Lowercase
+- Max 3 words
+- No duplicates
+
+--- JOB DESCRIPTION ---
+{jd_text}
+""")
+    ])
+
+    chain = (
+        {"jd_text": lambda x: x["jd_text"]}
+        | prompt.partial(format_instructions=fixing_parser.get_format_instructions())
+        | llm
+        | fixing_parser
+    )
+
+    result = await chain.ainvoke({"jd_text": jd_text})
+    print("JD SKILLS:", result.jd_skills)
+    return result.jd_skills

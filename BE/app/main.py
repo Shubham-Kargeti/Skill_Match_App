@@ -3,7 +3,7 @@ from app.api import resume, jd, process,suggestQA
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
-@asynccontextmanager
+@asynccontextmanager    
 async def lifespan(app: FastAPI):
     app.state.question_suggester = suggestQA.QuestionSuggester(
         model_name="sentence-transformers/all-MiniLM-L6-v2",

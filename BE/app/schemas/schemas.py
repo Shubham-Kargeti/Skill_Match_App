@@ -5,26 +5,24 @@ class ResumeReport(BaseModel):
     result: str
 
 class EvaluationSection(BaseModel):
-    JD_MatchScore: str = Field(
-        description="A numerical score representing the match between the job description (JD) and the candidate's resume. The score should be out of 10, with 10 indicating a perfect match and 1 indicating very poor match. The score must be based on a detailed evaluation of how well the candidate's skills, experience, and qualifications align with the requirements outlined in the JD. Just providing a number without context is not acceptable. Example of output: '7/10 - Good match with key skills but lacks experience in some required technologies.'"
-    )
     Score_Explanation_NonTechnical: str = Field(
-        description="A short explanation (2-3 lines) for non-technical stakeholders that summarizes why the candidate received the given JD match score. Focus on high-level alignment with the job role, such as years of experience, industry fit, or major skill areas."
+        description="A short explanation (2-3 lines) for non-technical stakeholders explaining the match score provided externally."
     )
     Score_Explanation_Technical: str = Field(
-        description="A detailed explanation of how the JD match score was determined, written for a technical reviewer. This should include specific technical skills, tools, technologies, certifications, and project experience that justify the score. Mention both strengths and areas for improvement."
+        description="Explain the externally provided score STRICTLY using matched_skills and missing_skills. Do NOT introduce new factors."
     )
     Key_Matches: List[str] = Field(
         default_factory=list,
-        description="A list of key skills, experiences, or technologies from the job description (JD) that the candidate's resume successfully matches. Each item should be described briefly but precisely, indicating where and how it appears in the resume. For example, 'Python programming' or '5+ years in project management'."
+        description="Must EXACTLY match the provided matched_skills list. Do NOT rephrase, expand, or modify."
     )
+
     Key_Gaps: List[str] = Field(
         default_factory=list,
-        description="A list of missing or underrepresented qualifications, skills, or experiences from the resume that are explicitly required or mentioned in the job description. Each gap should be described clearly, such as 'No experience with JavaScript frameworks' or 'Missing leadership experience'."
+        description="Must EXACTLY match the provided missing_skills list. Do NOT rephrase, expand, or modify."
     )
     Recommendations: List[str] = Field(
         default_factory=list,
-        description="Suggestions for improving the resume to better match the job description. These may include skill additions, phrasing adjustments, or structural improvements. For example, 'Add relevant certifications like AWS Certified Solutions Architect' or 'Rephrase the summary to focus more on leadership experience'. Recommendations should be practical and actionable."
+        description="Suggestions to improve based on missing_skills."
     )
 
 class GrammarCheckSection(BaseModel):
@@ -69,4 +67,14 @@ class ShrinkSummaryResponse(BaseModel):
     sentences: List[str] = Field(
         ...,
         description="List of concise sentences summarizing key technologies, tools, skills, and domains."
+    )
+
+class SkillExtractionResponse(BaseModel):
+    resume_skills: List[str] = Field(
+        default_factory=list,
+        description="List of explicit technical skills from resume. Lowercase, no duplicates."
+    )
+    jd_skills: List[str] = Field(
+        default_factory=list,
+        description="List of explicit technical skills from job description. Lowercase, no duplicates."
     )
